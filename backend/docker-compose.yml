@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  # PostgreSQL with Timescale extension for time-series data
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: wannabeats-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wannabeats_db
+      TIMESCALEDB_TELEMETRY: 'off'
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init/postgres:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d wannabeats_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wannabeats-network
+
+  # Redis for caching and session management
+  redis:
+    image: redis:7-alpine
+    container_name: wannabeats-redis
+    command: redis-server --appendonly yes --maxmemory 1gb --maxmemory-policy allkeys-lru
+    ports:
+      - '6379:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wannabeats-network
+
+  # LocalStack for AWS service emulation (S3, CloudFront, etc.)
+  localstack:
+    image: localstack/localstack:latest
+    container_name: wannabeats-localstack
+    ports:
+      - '4566:4566'        # LocalStack main endpoint
+      - '4571:4571'        # ES endpoint
+    environment:
+      SERVICES: s3,cloudfront
+      DEBUG: 0
+      DATA_DIR: /tmp/localstack/data
+      DOCKER_HOST: unix:///var/run/docker.sock
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - localstackdata:/tmp/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./init/localstack:/docker-entrypoint-initaws.d
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:4566/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - wannabeats-network
+
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+  localstackdata:
+    driver: local
+
+networks:
+  wannabeats-network:
+    driver: bridge

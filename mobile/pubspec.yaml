@@ -1,0 +1,78 @@
+name: wannabeats_mobile
+description: "WannaBeats - AI-powered radio platform with real-time host commentary."
+publish_to: 'none'
+
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+
+  # State Management
+  riverpod: ^2.4.0
+  flutter_riverpod: ^2.4.0
+  riverpod_generator: ^2.3.0
+
+  # HTTP & WebSocket
+  http: ^1.1.0
+  socket_io_client: ^2.0.1
+  web_socket_channel: ^2.4.0
+
+  # Auth & Secure Storage
+  flutter_secure_storage: ^9.0.0
+  flutter_web_auth_2: ^2.2.0
+  google_sign_in: ^6.1.0
+
+  # JSON Serialization
+  freezed_annotation: ^2.4.1
+  json_annotation: ^4.8.1
+
+  # Navigation
+  go_router: ^13.0.0
+
+  # Configuration
+  flutter_dotenv: ^5.1.0
+
+  # Logging
+  logger: ^2.1.0
+
+  # Audio Playback (placeholder for future)
+  just_audio: ^0.9.34
+  just_audio_background: ^0.0.1-beta.11
+  audio_session: ^0.1.19
+
+  # Utilities
+  intl: ^0.19.0
+  get_it: ^7.6.0
+  uuid: ^4.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^3.0.0
+  build_runner: ^2.4.6
+  freezed: ^2.4.1
+  json_serializable: ^6.7.1
+
+# source_span 1.10.2 (published Feb 2026) broke string_scanner 1.4.1 and
+# boolean_selector 2.1.2 by changing internal type visibility. Pin to the
+# previous known-good version until upstream packages are updated.
+dependency_overrides:
+  source_span: "1.10.1"
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - .env.dev
+    - .env.staging
+    - .env.prod
+    - assets/images/
+    - assets/icons/

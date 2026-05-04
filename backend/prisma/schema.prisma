@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// NOTE: ListeningHistory is intended to be a timeseries hypertable (TimescaleDB).
+// Provisioning must enable the Timescale extension and convert this table to a hypertable.
+
+// ============================================================================
+// USERS & AUTHENTICATION
+// ============================================================================
+
+enum UserTier {
+  FREE
+  PAID
+}
+
+model User {
+  id                    String                @id @default(cuid())
+  spotifyId             String                @unique
+  tier                  UserTier              @default(FREE)
+  displayName           String?
+  email                 String?
+  profileImage          String?
+  refreshToken          String?
+  accessToken           String?
+  tokenExpiry           DateTime?
+  
+  // Relations
+  preferences           UserPreference?
+  stations              Station[]             @relation("StationOwner")
+  followedStations      StationFollow[]       @relation("UserFollowsStation")
+  followedUsers         UserFollow[]          @relation("UserFollowsUser")
+  followers             UserFollow[]          @relation("UserFollowers")
+  listeningHistory      ListeningHistory[]
+  sessionStates         SessionState[]
+  commentaryRatings     CommentaryAnalytics[]
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([spotifyId])
+}
+
+model UserPreference {
+  id                    String                @id @default(cuid())
+  user                  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String                @unique
+  
+  genres                String[]              @default([])
+  artists               String[]              @default([])
+  moods                 String[]              @default([])
+  tonePreference        String?
+  energyPreference      String                @default("balanced")
+  hostAffinity          String[]              @default([])
+  excludeArtists        String[]              @default([])
+  excludeGenres         String[]              @default([])
+  excludeTopics         String[]              @default([])
+  weights               Json?                 // { "genre": 0.25, "mood": 0.20, ... }
+  enableCollaborative   Boolean               @default(true)
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+}
+
+// Track user follow relationships for collaborative learning
+model UserFollow {
+  id                    String                @id @default(cuid())
+  follower              User                  @relation("UserFollowsUser", fields: [followerId], references: [id], onDelete: Cascade)
+  followerId            String
+  following             User                  @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+  followingId           String
+  
+  createdAt             DateTime              @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+}
+
+// Cache pre-computed user similarity scores for collaborative filtering
+model UserSimilarity {
+  id                    String                @id @default(cuid())
+  user1Id               String
+  user2Id               String
+  similarityScore       Float                 // 0.0 to 1.0
+  
+  computedAt            DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@unique([user1Id, user2Id])
+  @@index([user1Id])
+  @@index([user2Id])
+}
+
+// ============================================================================
+// LISTENING HISTORY & PLAYBACK STATE
+// ============================================================================
+
+model ListeningHistory {
+  id                    String                @id @default(cuid())
+  user                  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  track                 Track                 @relation(fields: [trackId], references: [id])
+  trackId               String
+  station               Station?              @relation(fields: [stationId], references: [id], onDelete: SetNull)
+  stationId             String?
+  
+  playedAt              DateTime              @default(now())
+  durationMs            Int
+  skipped               Boolean               @default(false)
+  metadata              Json?                 // Additional context like mood, time of day
+  
+  @@index([userId, playedAt])
+  @@index([trackId])
+  @@index([stationId])
+}
+
+model SessionState {
+  id                    String                @id @default(cuid())
+  user                  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  station               Station               @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  stationId             String
+  
+  currentHost           Host?                 @relation(fields: [hostId], references: [id], onDelete: SetNull)
+  hostId                String?
+  currentTrack          Track?                @relation(fields: [trackId], references: [id], onDelete: SetNull)
+  trackId               String?
+  
+  positionMs            Int?
+  connectionId          String                @unique // Socket.io connection ID
+  reconnectToken        String?               // For reconnection after disconnect
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@unique([userId, stationId])
+  @@index([userId])
+  @@index([stationId])
+}
+
+// ============================================================================
+// STATIONS & HOSTS
+// ============================================================================
+
+model Station {
+  id                    String                @id @default(cuid())
+  name                  String
+  description           String?
+  theme                 String?               // e.g., "sports", "news", "jazz", "focus"
+  genre                 String?
+  vibe                  String?
+  mood                  String?
+  
+  isPublic              Boolean               @default(true)
+  owner                 User?                 @relation("StationOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  ownerId               String?
+  
+  // Relations
+  hosts                 StationHost[]
+  followers             StationFollow[]
+  listeningHistory      ListeningHistory[]
+  sessionStates         SessionState[]
+  playlists             GeneratedPlaylist[]
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([ownerId])
+  @@index([isPublic])
+}
+
+model StationFollow {
+  id                    String                @id @default(cuid())
+  user                  User                  @relation("UserFollowsStation", fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  station               Station               @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  stationId             String
+  
+  createdAt             DateTime              @default(now())
+
+  @@unique([userId, stationId])
+  @@index([userId])
+  @@index([stationId])
+}
+
+// Junction table for stations and hosts (M:N relationship)
+model StationHost {
+  id                    String                @id @default(cuid())
+  station               Station               @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  stationId             String
+  host                  Host                  @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  hostId                String
+  
+  // Schedule: host is active during these hours (e.g., 9-17 = morning/afternoon slot)
+  startHour             Int?
+  endHour               Int?
+  daysOfWeek            Int[]                 @default([]) // 0=Sun, 1=Mon, ..., 6=Sat
+  
+  priority              Int                   @default(100) // Lower = higher priority for selection
+  
+  createdAt             DateTime              @default(now())
+
+  // Back-reference to schedules for this station-host pairing
+  schedules             HostSchedule[]
+
+  @@unique([stationId, hostId])
+  @@index([stationId])
+  @@index([hostId])
+}
+
+// Schedule for host rotation within a station
+model HostSchedule {
+  id                    String                @id @default(cuid())
+  stationHost           StationHost           @relation(fields: [stationHostId], references: [id], onDelete: Cascade)
+  stationHostId         String
+  
+  startAt               DateTime
+  endAt                 DateTime
+  isActive              Boolean               @default(true)
+  
+  createdAt             DateTime              @default(now())
+
+  @@index([stationHostId])
+  @@index([startAt])
+}
+
+model Host {
+  id                    String                @id @default(cuid())
+  name                  String
+  description           String?
+  createdBy             String?               // userId of creator
+  
+  // Relations
+  stations              StationHost[]
+  personalities         HostPersonalityConfig[] @relation("HostPersonalities")
+  voices                HostVoiceProfile[]
+  // Link to commentary entries via join table
+  commentaryHosts       CommentaryHost[]
+  sessionStates         SessionState[]
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([name])
+}
+
+// Personality configuration for hosts (supports multiple personalities per host)
+model HostPersonalityConfig {
+  id                    String                @id @default(cuid())
+  host                  Host                  @relation("HostPersonalities", fields: [hostId], references: [id], onDelete: Cascade)
+  hostId                String
+  
+  tone                  String                // "professional", "casual", "energetic", "calm", etc.
+  vocabulary            String[]              @default([])
+  catchphrases          String[]              @default([])
+  topics                String[]              @default([]) // Knowledge domains
+  stylePrompt           String                // Full system prompt for LLM
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([hostId])
+}
+
+// Voice profiles for hosts (ElevenLabs voice IDs)
+model HostVoiceProfile {
+  id                    String                @id @default(cuid())
+  host                  Host                  @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  hostId                String
+  
+  voiceId               String                // ElevenLabs voice ID
+  voiceName             String                // Display name
+  stability             Float @default(0.75)  // ElevenLabs stability param
+  similarityBoost       Float @default(0.85)  // ElevenLabs similarity boost param
+  
+  createdAt             DateTime              @default(now())
+
+  @@index([hostId])
+}
+
+// ============================================================================
+// TRACK DATA & CACHING
+// ============================================================================
+
+model Track {
+  id                    String                @id @default(cuid())
+  spotifyId             String                @unique
+  name                  String
+  artists               String[]              // Artist names
+  album                 String?
+  imageUrl              String?
+  previewUrl            String?
+  streamUrl             String?               // Full stream URI (requires premium Spotify)
+  durationMs            Int
+  
+  // Audio features for recommendation engine
+  energy                Float?
+  valence               Float?
+  danceability          Float?
+  tempo                 Float?
+  speechiness           Float?
+  acousticness          Float?
+  instrumentalness      Float?
+  liveness              Float?
+  loudness              Float?
+  key                   Int?
+  mode                  Int?                  // Major (1) or minor (0)
+  
+  // Cache metadata
+  listeningHistory      ListeningHistory[]
+  sessionStates         SessionState[]
+  // Commentaries where this track is the "from" track (transition from this track)
+  commentariesFrom      CachedCommentary[]    @relation("CachedCommentary_fromTrack")
+  // Commentaries where this track is the "to" track (transition to this track)
+  commentariesTo        CachedCommentary[]    @relation("CachedCommentary_toTrack")
+  
+  audioFeaturesFetchedAt DateTime?
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([spotifyId])
+  @@index([artists])
+}
+
+// ============================================================================
+// PLAYLIST GENERATION & CACHING
+// ============================================================================
+
+model GeneratedPlaylist {
+  id                    String                @id @default(cuid())
+  station               Station               @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  stationId             String
+  
+  tracks                String[]              // Array of Spotify track IDs
+  mood                  String?               // e.g., "chill", "energetic", "focused"
+  context               Json?                 // { "time": "morning", "dayOfWeek": 1, "seasonality": "winter" }
+  
+  createdAt             DateTime              @default(now())
+  expiresAt             DateTime              // TTL for cache invalidation
+  
+  @@index([stationId])
+  @@index([expiresAt])
+}
+
+// ============================================================================
+// CACHED COMMENTARY & VOICE SYNTHESIS
+// ============================================================================
+
+// Commentary cache: stores generated scripts from LLM
+model CachedCommentary {
+  id                    String                @id @default(cuid())
+  
+  // Composite cache key
+  cacheKey              String                @unique // hash(fromTrackId, toTrackId, hostIds, mood)
+  
+  // Individual fields for indexing
+  fromTrack             Track?                @relation("CachedCommentary_fromTrack", fields: [fromTrackId], references: [id], onDelete: SetNull)
+  fromTrackId           String?
+  toTrack               Track?                @relation("CachedCommentary_toTrack", fields: [toTrackId], references: [id], onDelete: SetNull)
+  toTrackId             String?
+  
+  // Multi-host support: comma-separated host IDs (e.g., "host1,host2")
+  hostIds               String
+  // Join records linking this commentary to hosts
+  commentaryHosts       CommentaryHost[]
+  
+  mood                  String?               // e.g., "chill", "energetic"
+  
+  // Commentary content
+  scriptText            String                // Generated dialogue/script
+  audioUrl              String?               // S3 URL
+  audioKey              String?               // S3 object key for cleanup
+  durationMs            Int?
+  
+  // Analytics
+  analytics             CommentaryAnalytics[]
+  playCount             Int                   @default(0)
+  skipCount             Int                   @default(0)
+  ratingSum             Int                   @default(0)
+  ratingCount           Int                   @default(0)
+  
+  // Cache TTL and metadata
+  createdAt             DateTime              @default(now())
+  expiresAt             DateTime              // TTL for S3 cleanup
+  llmTokensUsed         Int?                  // For cost tracking
+  
+  @@index([cacheKey])
+  @@index([fromTrackId, toTrackId])
+  @@index([hostIds])
+  @@index([expiresAt])
+}
+
+// Track many-to-many relationship between commentary and hosts (denormalized for performance)
+model CommentaryHost {
+  id                    String                @id @default(cuid())
+  commentary            CachedCommentary      @relation(fields: [commentaryId], references: [id], onDelete: Cascade)
+  commentaryId          String
+  host                  Host                  @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  hostId                String
+  
+  @@unique([commentaryId, hostId])
+}
+
+// Analytics for commentary playback
+model CommentaryAnalytics {
+  id                    String                @id @default(cuid())
+  commentary            CachedCommentary      @relation(fields: [commentaryId], references: [id], onDelete: Cascade)
+  commentaryId          String
+  user                  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  
+  played                Boolean               @default(false)
+  skipped               Boolean               @default(false)
+  playedAt              DateTime?
+  rating                Int?                  // 1-5 stars (or -1 for dislike, 0 for neutral)
+  feedback              String?
+  
+  createdAt             DateTime              @default(now())
+
+  @@unique([commentaryId, userId])
+  @@index([commentaryId])
+  @@index([userId])
+}
+
+// ============================================================================
+// JOBS & BACKGROUND TASKS
+// ============================================================================
+
+model BullJob {
+  id                    String                @id @default(cuid())
+  name                  String                // Job type: "PlaylistGenerator", "CommentaryPregen", etc.
+  status                String                @default("pending") // "pending", "processing", "completed", "failed"
+  
+  data                  Json?                 // Job payload
+  result                Json?                 // Job result
+  error                 String?               // Error message if failed
+  
+  attemptsMade          Int                   @default(0)
+  maxAttempts           Int                   @default(3)
+  
+  scheduleTime          DateTime?             // For scheduled jobs
+  
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  completedAt           DateTime?
+
+  @@index([name])
+  @@index([status])
+  @@index([scheduleTime])
+}

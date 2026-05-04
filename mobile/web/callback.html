@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WannaBeats Auth Callback</title>
+</head>
+<body>
+  <p>Authenticating, please wait...</p>
+  <script>
+    (function () {
+      var href = window.location.href;
+      var message = { 'flutter-web-auth-2': href };
+
+      if (window.opener && window.opener !== window) {
+        window.opener.postMessage(message, window.location.origin);
+        window.close();
+        return;
+      }
+
+      sessionStorage.setItem('flutter-web-auth-2', href);
+      window.location.assign('/');
+    })();
+  </script>
+</body>
+</html>

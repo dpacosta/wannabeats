@@ -1,0 +1,31 @@
+name: Security Checks
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ '*' ]
+
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install
+        run: |
+          cd backend
+          npm ci
+      - name: NPM Audit
+        run: |
+          cd backend
+          npm audit --audit-level=moderate || true
+      - name: Run Snyk (if token)
+        if: secrets.SNYK_TOKEN
+        run: |
+          cd backend
+          npm i -g snyk
+          snyk test || true
